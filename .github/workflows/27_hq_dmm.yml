@@ -1,0 +1,51 @@
+name: WF-27 DMMの作品候補（エマ・取るだけ）
+
+# 商品情報API から候補を取り、Firestore の dmm_items（非公開）に置く。投稿も下書きもしない。
+# 手動実行だけ。スイッチ: リポジトリの変数 KCS_DMM_ENABLED=1（DMM へ規約の扱いを確かめてから入れる）。
+# 鍵: DMM_API_ID / DMM_AFFILIATE_ID（値を貼るのは謙一だけ。アフィリエイトIDの末尾は 990〜999）。
+# このリポジトリは公開。ログに出すのは件数だけ。
+
+on:
+  workflow_dispatch:
+    inputs:
+      sort:
+        description: '並び順'
+        type: choice
+        options: [rank, date, review]
+        default: rank
+      dry_run:
+        description: '数えるだけで保存しない'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hq-dmm
+  cancel-in-progress: false
+
+jobs:
+  dmm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      KCS_DMM_ENABLED: ${{ vars.KCS_DMM_ENABLED }}
+      DMM_API_ID: ${{ secrets.DMM_API_ID }}
+      DMM_AFFILIATE_ID: ${{ secrets.DMM_AFFILIATE_ID }}
+      FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+      SORT: ${{ inputs.sort }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests firebase-admin
+      - name: 候補を取る
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python scripts/hq_dmm.py --sort "$SORT" --dry-run
+          else
+            python scripts/hq_dmm.py --sort "$SORT"
+          fi
