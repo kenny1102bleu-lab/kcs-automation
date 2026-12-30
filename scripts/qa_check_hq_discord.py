@@ -114,7 +114,7 @@ store = {
 }
 sent = []
 res, log = capture(lambda: hn.run(FakeDb(store), send=lambda ch, msg: sent.append((ch, msg)) or True))
-check(res == {"skipped": False, "sent": 1, "failed": 0, "new": 1}, "新しい承認待ち1件だけを送る（通知済み・決めたものは送らない）")
+check(res == {"skipped": False, "sent": 1, "failed": 0, "new": 1, "x_sent": 0, "x_failed": 0}, "新しい承認待ち1件だけを送る（通知済み・決めたものは送らない）")
 check(sent[0][0] == "S" and SECRET_TITLE in sent[0][1], "営業の承認待ちは営業マネージャーのチャンネルへ。題名は Discord に届く")
 check(store["approvals/a1"].get("notifiedAt"), "送ったものには notifiedAt が付く")
 check("桜亭" not in log and "110,000" not in log and "KCS-2026" not in log, "ログに題名・取引先名・金額が出ない（公開ログ対策）")
@@ -208,9 +208,9 @@ check(by["t1"][0] == "777", "existing に指定したチャンネル（すでに
 check("【個人】" in by["t1"][1] and "【法人】" in by["t2"][1], "通知に【法人】【個人】の印が付く")
 check("【" not in by["t3"][1], "名義が無い承認待ちには、印を付けない")
 
-for ok in ({"mgr_hal": "1494812858830032988"}, {"general": "1494714501801447586"}):
+for ok in ({"mgr_hal": "1494812858830032988"}, {"general": "1494714501801447586"}, {"x_emma": "1494714501801447586"}):
     check(hd.valid_link(ok) == ok, f"指定を受け付ける: {list(ok)[0]}")
-for bad in ({}, {"hal": "1494812858830032988"}, {"mgr_hal": "abc"}, {"mgr_hal": "123"}, {"mgr_": "1494812858830032988"}, []):
+for bad in ({}, {"hal": "1494812858830032988"}, {"mgr_hal": "abc"}, {"mgr_hal": "123"}, {"mgr_": "1494812858830032988"}, {"x_": "1494812858830032988"}, []):
     try:
         hd.valid_link(bad)
         check(False, f"おかしな指定を断る: {bad}")
@@ -227,5 +227,46 @@ rc, _ = capture(lambda: hc.link(db9, "ではない"))
 check(rc == 1, "JSONでない指定は、何もしない")
 db9.store["knowledge/discord"]["existing"] = {"mgr_hal": "1494812858830032988"}
 capture(lambda: hc.run(db9, apply=True, post=lambda p: {"channels": {"総合": "11"}}) if False else None)
+
+# 10) Xの下書き: 全キャラ共通で「〇〇-x投稿」の部屋へ。リンクで開いて投稿する形
+import datetime as dt  # noqa: E402
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+NOW = dt.datetime(2026, 12, 30, 3, 0, tzinfo=dt.timezone.utc)
+XTEXT = "年末の夜ふかし(1本目)\n眠れない人へ 100% #夜 & 🌙"
+
+
+def draft(**k):
+    return {"status": "待ち", "kind": "x_post", "businessId": "hal", "department": "企画会議", "title": "秘密の題", "text": XTEXT,
+            "reply": "", "plannedDate": "2026-12-30", "expiresAt": "2026-12-30T23:59:00+09:00", "notifiedAt": "前に送った", **k}
+
+
+store = {
+    **BIZ,
+    "knowledge/discord": {"channels": channels, "existing": {"x_emma": "ROOM"}},
+    "knowledge/plan_emma": {"name": "エマ（テスト）"},
+    "approvals/x1": draft(accountId="emma", reply="ここに置いておくね"),
+    "approvals/x2": draft(accountId="emma", expiresAt="2026-12-29T23:59:00+09:00"),
+    "approvals/x3": draft(accountId="noroom", notifiedAt=""),
+}
+sent = []
+res, _ = capture(lambda: hn.run(FakeDb(store), dry_run=True, send=lambda ch, m: sent.append(1) or True, now=NOW))
+check(res["x_sent"] == 1 and not sent and store["approvals/x1"]["status"] == "待ち", "dry-run は、部屋にも送らない")
+res, _ = capture(lambda: hn.run(FakeDb(store), send=lambda ch, m: False, now=NOW))
+check(res["x_failed"] == 1 and store["approvals/x1"]["status"] == "待ち", "部屋へ送れなかったら、待ちのまま（次回また送る）")
+res, log = capture(lambda: hn.run(FakeDb(store), send=lambda ch, m: sent.append((ch, m)) or True, now=NOW))
+room = [m for ch, m in sent if ch == "ROOM"]
+check(len(room) == 1 and store["approvals/x1"]["status"] == hn.ROOM_SENT, "期限内の下書きだけを部屋へ送り、承認待ちから外す")
+url = room[0].split("](<")[1].split(">)")[0]
+check(parse_qs(urlparse(url).query)["text"] == [XTEXT], "リンクを開くと、改行・記号・絵文字もそのまま入る")
+check("**エマ**" in room[0] and "ここに置いておくね" in room[0] and "秘書室" not in room[0], "アカウントの確認と、返信用の文が付く。秘書室へは誘導しない")
+check(store["approvals/x2"]["status"] == "待ち", "期限切れの下書きは、送らず変えない")
+check([m for ch, m in sent if ch == "H"] and store["approvals/x3"]["status"] == "待ち", "部屋の指定が無いアカウントは、今までどおり")
+check("夜ふかし" not in log and "秘密の題" not in log, "ログに文面・題が出ない")
+sent.clear()
+capture(lambda: hn.run(FakeDb(store), send=lambda ch, m: sent.append((ch, m)) or True, now=NOW))
+check(not [1 for ch, _ in sent if ch == "ROOM"], "もう一度動かしても、部屋に二度送らない")
+long = hn.x_messages({"accountId": "emma", "text": "🌙" * 140, "reply": "あ" * 100}, {})
+check(len(long) == 2 and all(len(m) <= 2000 for m in long), "長いときは2通に分け、Discordの上限を超えない")
 
 print("すべて通過")
