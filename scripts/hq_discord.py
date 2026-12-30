@@ -83,17 +83,24 @@ def effective_channels(doc: dict) -> dict:
 
 
 def valid_link(link: dict) -> dict:
-    """「すでにあるチャンネルを使う」の指定を検査する。キーは general か mgr_◯◯、値はチャンネルID（数字）。"""
+    """「すでにあるチャンネルを使う」の指定を検査する。キーは general・mgr_◯◯・x_◯◯（そのアカウントの「-x投稿」の部屋）、値はチャンネルID（数字）。"""
     if not isinstance(link, dict) or not link:
         raise ValueError("指定が空です")
     out = {}
     for k, v in link.items():
-        if not (k == GENERAL or (isinstance(k, str) and k.startswith("mgr_") and len(k) > 4)):
-            raise ValueError("キーは general か mgr_◯◯ にしてください")
+        if not (k == GENERAL or (isinstance(k, str) and (k.startswith("mgr_") and len(k) > 4 or k.startswith("x_") and len(k) > 2))):
+            raise ValueError("キーは general・mgr_◯◯・x_◯◯ にしてください")
         if not (isinstance(v, str) and v.isdigit() and 15 <= len(v) <= 22):
             raise ValueError("値はチャンネルID（数字）にしてください")
         out[k] = v
     return out
+
+
+def x_room_for(approval: dict, channels: dict) -> str:
+    """Xの下書きを届ける部屋（〇〇-x投稿）。Xの下書きでない・部屋の指定が無いときは空。"""
+    if approval.get("kind") != "x_post" or not approval.get("accountId"):
+        return ""
+    return channels.get(f"x_{approval['accountId']}") or ""
 
 
 def channel_for(approval: dict, businesses: dict, channels: dict) -> str:

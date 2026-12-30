@@ -14,7 +14,7 @@ on:
         description: 'true でチャンネルを作る（false は確認だけ）'
         default: 'false'
       link:
-        description: 'すでにあるチャンネルを通知先に使う指定（JSON: {"mgr_hal": "チャンネルID"}）。入れると、作らずこの指定だけ書く'
+        description: 'すでにあるチャンネルを通知先に使う指定（JSON: {"mgr_hal": "チャンネルID"}。Xの下書きの部屋は {"x_emma": "チャンネルID"}）。入れると、作らずこの指定だけ書く'
         default: ''
 
 permissions:
